@@ -24,6 +24,7 @@ import (
 	"github.com/openshift/library-go/pkg/operator/v1helpers"
 	k8sfeatures "k8s.io/apiserver/pkg/features"
 	kubeinformers "k8s.io/client-go/informers"
+	corev1listers "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 )
 
@@ -49,9 +50,15 @@ func NewConfigObserver(
 			ProjectConfigLister: configInformers.Config().V1().Projects().Lister(),
 			ProxyLister_:        configInformers.Config().V1().Proxies().Lister(),
 			IngressConfigLister: configInformers.Config().V1().Ingresses().Lister(),
-			EndpointsLister_:    kubeInformersForEtcdNamespace.Core().V1().Endpoints().Lister(),
-			ConfigmapLister_:    kubeInformersForEtcdNamespace.Core().V1().ConfigMaps().Lister(),
-			SecretLister_:       kubeInformers.Core().V1().Secrets().Lister(),
+			// The etcd storage-URL observer reads the etcd-endpoints ConfigMap. Its legacy
+			// host-etcd-2 Endpoints fallback only runs on pre-4.5 clusters and is unreachable
+			// here. Feed a non-watching, empty lister so the operator no longer opens a
+			// deprecated core/v1 Endpoints LIST/WATCH, while still satisfying
+			// libgoetcd.EndpointsLister and letting the dead fallback fail gracefully
+			// (NotFound) rather than panic. See OCPBUGS-153471.
+			EndpointsLister_: corev1listers.NewEndpointsLister(cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})),
+			ConfigmapLister_: kubeInformersForEtcdNamespace.Core().V1().ConfigMaps().Lister(),
+			SecretLister_:    kubeInformers.Core().V1().Secrets().Lister(),
 			PreRunCachesSynced: []cache.InformerSynced{
 				operatorConfigInformers.Operator().V1().OpenShiftAPIServers().Informer().HasSynced,
 				configInformers.Config().V1().APIServers().Informer().HasSynced,
@@ -59,7 +66,6 @@ func NewConfigObserver(
 				configInformers.Config().V1().Projects().Informer().HasSynced,
 				configInformers.Config().V1().Proxies().Informer().HasSynced,
 				configInformers.Config().V1().Ingresses().Informer().HasSynced,
-				kubeInformersForEtcdNamespace.Core().V1().Endpoints().Informer().HasSynced,
 				kubeInformers.Core().V1().Secrets().Informer().HasSynced,
 				kubeInformersForEtcdNamespace.Core().V1().ConfigMaps().Informer().HasSynced,
 			},

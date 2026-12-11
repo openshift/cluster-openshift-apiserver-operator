@@ -19,12 +19,14 @@ import (
 	"github.com/openshift/library-go/pkg/operator/events"
 	"github.com/openshift/library-go/pkg/operator/v1helpers"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apiextensionsinformers "k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
 	corev1listers "k8s.io/client-go/listers/core/v1"
+	discoveryv1listers "k8s.io/client-go/listers/discovery/v1"
 
 	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/operatorclient"
 )
@@ -54,7 +56,7 @@ func NewOpenshiftAPIServerConnectivityCheckController(
 			[]factory.Informer{
 				operatorClient.Informer(),
 				kubeInformersForNamespaces.InformersFor("openshift-apiserver").Core().V1().Pods().Informer(),
-				kubeInformersForNamespaces.InformersFor("openshift-kube-apiserver").Core().V1().Endpoints().Informer(),
+				kubeInformersForNamespaces.InformersFor("openshift-kube-apiserver").Discovery().V1().EndpointSlices().Informer(),
 				kubeInformersForNamespaces.InformersFor("openshift-kube-apiserver").Core().V1().Services().Informer(),
 				kubeInformersForNamespaces.InformersFor("").Core().V1().Nodes().Informer(),
 				configInformers.Config().V1().Infrastructures().Informer(),
@@ -66,7 +68,7 @@ func NewOpenshiftAPIServerConnectivityCheckController(
 	generator := &connectivityCheckTemplateProvider{
 		operatorClient:             operatorClient,
 		operatorcontrolplaneClient: operatorcontrolplaneClient,
-		endpointsLister:            kubeInformersForNamespaces.InformersFor("openshift-kube-apiserver").Core().V1().Endpoints().Lister(),
+		endpointSliceLister:        kubeInformersForNamespaces.InformersFor("openshift-kube-apiserver").Discovery().V1().EndpointSlices().Lister(),
 		serviceLister:              kubeInformersForNamespaces.InformersFor("openshift-kube-apiserver").Core().V1().Services().Lister(),
 		podLister:                  kubeInformersForNamespaces.InformersFor("openshift-apiserver").Core().V1().Pods().Lister(),
 		nodeLister:                 kubeInformersForNamespaces.InformersFor("").Core().V1().Nodes().Lister(),
@@ -82,7 +84,7 @@ type openshiftAPIServerConnectivityCheckController struct {
 type connectivityCheckTemplateProvider struct {
 	operatorClient             v1helpers.OperatorClient
 	operatorcontrolplaneClient *operatorcontrolplaneclient.Clientset
-	endpointsLister            corev1listers.EndpointsLister
+	endpointSliceLister        discoveryv1listers.EndpointSliceLister
 	serviceLister              corev1listers.ServiceLister
 	podLister                  corev1listers.PodLister
 	nodeLister                 corev1listers.NodeLister
@@ -175,18 +177,35 @@ func (c *connectivityCheckTemplateProvider) getTemplatesForKubernetesServiceEndp
 // listAddressesForKubeAPIServerServiceEndpoints returns kas api service endpoints ip
 func (c *connectivityCheckTemplateProvider) listAddressesForKubeAPIServerServiceEndpoints(recorder events.Recorder) ([]endpointInfo, error) {
 	var results []endpointInfo
-	endpoints, err := c.endpointsLister.Endpoints("openshift-kube-apiserver").Get("apiserver")
+	// A Service's EndpointSlices are discovered by listing the slices in the Service's
+	// namespace that carry the kubernetes.io/service-name label. A Service may be backed
+	// by multiple slices (e.g. dual-stack), so all of them are considered.
+	selector := labels.SelectorFromSet(labels.Set{discoveryv1.LabelServiceName: "apiserver"})
+	endpointSlices, err := c.endpointSliceLister.EndpointSlices("openshift-kube-apiserver").List(selector)
 	if err != nil {
 		return nil, err
 	}
-	for _, subset := range endpoints.Subsets {
-		for _, address := range subset.Addresses {
-			for _, port := range subset.Ports {
-				results = append(results, endpointInfo{
-					hostName: address.IP,
-					port:     strconv.Itoa(int(port.Port)),
-					nodeName: *address.NodeName,
-				})
+	for _, endpointSlice := range endpointSlices {
+		for _, endpoint := range endpointSlice.Endpoints {
+			// Preserve the previous behavior of only considering ready addresses.
+			// Per the EndpointSlice convention, a nil Ready condition is treated as ready.
+			if endpoint.Conditions.Ready != nil && !*endpoint.Conditions.Ready {
+				continue
+			}
+			if endpoint.NodeName == nil {
+				continue
+			}
+			for _, address := range endpoint.Addresses {
+				for _, port := range endpointSlice.Ports {
+					if port.Port == nil {
+						continue
+					}
+					results = append(results, endpointInfo{
+						hostName: address,
+						port:     strconv.Itoa(int(*port.Port)),
+						nodeName: *endpoint.NodeName,
+					})
+				}
 			}
 		}
 	}
