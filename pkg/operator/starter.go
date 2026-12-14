@@ -21,6 +21,7 @@ import (
 	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/connectivitycheckcontroller"
 	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/encryptionstatusprovider"
 	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/operatorclient"
+	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/proxycredentials"
 	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/resourcesynccontroller"
 	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/v311_00_assets"
 	operatorworkload "github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/workload"
@@ -166,6 +167,13 @@ func RunOperator(ctx context.Context, controllerConfig *controllercmd.Controller
 	if err != nil {
 		return err
 	}
+
+	proxyCredentialsSync := proxycredentials.NewSyncController(
+		configInformers,
+		kubeInformersForNamespaces,
+		kubeClient,
+		controllerConfig.EventRecorder,
+	)
 
 	// don't change any versions until we sync
 	versionRecorder := status.NewVersionGetter()
@@ -452,6 +460,7 @@ func RunOperator(ctx context.Context, controllerConfig *controllercmd.Controller
 
 	go configObserver.Run(ctx, 1)
 	go resourceSyncController.Run(ctx, 1)
+	go proxyCredentialsSync.Run(ctx, 1)
 	go runnableAPIServerControllers.Run(ctx)
 	go staleConditions.Run(ctx, 1)
 	go connectivityCheckController.Run(ctx, 1)
