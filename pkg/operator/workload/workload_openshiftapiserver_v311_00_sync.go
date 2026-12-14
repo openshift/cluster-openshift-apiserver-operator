@@ -35,6 +35,7 @@ import (
 	configlisterv1 "github.com/openshift/client-go/config/listers/config/v1"
 	operatorv1client "github.com/openshift/client-go/operator/clientset/versioned/typed/operator/v1"
 	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/operatorclient"
+	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/proxycredentials"
 	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/v311_00_assets"
 	"github.com/openshift/library-go/pkg/controller/factory"
 	"github.com/openshift/library-go/pkg/operator/configobserver/featuregates"
@@ -434,12 +435,39 @@ func manageOpenShiftAPIServerDeployment_v311_00_to_latest(
 	required.Labels["revision"] = strconv.Itoa(int(operatorConfig.Status.LatestAvailableRevision))
 	required.Spec.Template.Labels["revision"] = strconv.Itoa(int(operatorConfig.Status.LatestAvailableRevision))
 
-	proxyConfig, _, err := unstructured.NestedStringMap(observedConfig, "workloadcontroller", "proxy")
+	proxyCredentialsSecret, err := proxycredentials.SelectedSecretName(observedConfig)
 	if err != nil {
-		return nil, false, fmt.Errorf("couldn't get the proxy config from observedConfig: %v", err)
+		return nil, false, fmt.Errorf("couldn't get the proxy credentials selection from observedConfig: %v", err)
 	}
 
-	proxyEnvVars := proxyMapToEnvVars(proxyConfig)
+	var proxyEnvVars []corev1.EnvVar
+	if proxyCredentialsSecret != "" {
+		// Secret-backed mode: use required secretKeyRef env vars sourced from
+		// the local copy of the managed Secret. The local copy is synced by
+		// the proxy-credentials sync controller; if it is not available yet,
+		// do not roll the Deployment out. The Secret contents are never copied
+		// into observedConfig or annotations; only the local Secret's
+		// resourceVersion is pinned into the pod template to trigger rollouts
+		// on rotation.
+		localSecret, err := kubeClient.CoreV1().Secrets(operatorclient.TargetNamespace).Get(ctx, proxycredentials.TargetSecretName, metav1.GetOptions{})
+		if err != nil {
+			return nil, false, fmt.Errorf("local proxy-credentials Secret %q in namespace %q is not available yet: %w", proxycredentials.TargetSecretName, operatorclient.TargetNamespace, err)
+		}
+		proxyEnvVars = proxySecretEnvVars()
+		if required.Annotations == nil {
+			required.Annotations = map[string]string{}
+		}
+		if required.Spec.Template.Annotations == nil {
+			required.Spec.Template.Annotations = map[string]string{}
+		}
+		required.Spec.Template.Annotations[proxycredentials.ResourceVersionAnnotation] = localSecret.ResourceVersion
+	} else {
+		proxyConfig, _, err := unstructured.NestedStringMap(observedConfig, "workloadcontroller", "proxy")
+		if err != nil {
+			return nil, false, fmt.Errorf("couldn't get the proxy config from observedConfig: %v", err)
+		}
+		proxyEnvVars = proxyMapToEnvVars(proxyConfig)
+	}
 	for i, container := range required.Spec.Template.Spec.Containers {
 		required.Spec.Template.Spec.Containers[i].Env = append(container.Env, proxyEnvVars...)
 	}
@@ -501,6 +529,44 @@ func init() {
 	if err := openshiftapi.Install(openshiftScheme); err != nil {
 		panic(err)
 	}
+}
+
+// proxySecretEnvVars renders the env vars for Secret-backed mode. Each of
+// the three managed Secret keys is exposed under both its upper- and
+// lower-case name, all with required secretKeyRef entries, so a pod cannot
+// start until the Secret and its required keys exist. Empty values are
+// valid; they mean the corresponding setting is not configured.
+func proxySecretEnvVars() []corev1.EnvVar {
+	secretName := proxycredentials.TargetSecretName
+	keyFor := map[string]string{
+		"HTTP_PROXY":  proxycredentials.ManagedHTTPProxyKey,
+		"HTTPS_PROXY": proxycredentials.ManagedHTTPSProxyKey,
+		"NO_PROXY":    proxycredentials.ManagedNoProxyKey,
+		"http_proxy":  proxycredentials.ManagedHTTPProxyKey,
+		"https_proxy": proxycredentials.ManagedHTTPSProxyKey,
+		"no_proxy":    proxycredentials.ManagedNoProxyKey,
+	}
+
+	names := make([]string, 0, len(keyFor))
+	for name := range keyFor {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	envVars := make([]corev1.EnvVar, 0, len(names))
+	for _, name := range names {
+		key := keyFor[name]
+		envVars = append(envVars, corev1.EnvVar{
+			Name: name,
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
+					Key:                  key,
+				},
+			},
+		})
+	}
+	return envVars
 }
 
 func proxyMapToEnvVars(proxyConfig map[string]string) []corev1.EnvVar {
