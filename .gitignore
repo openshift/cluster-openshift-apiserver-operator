@@ -2,3 +2,4 @@
 /cluster-openshift-apiserver-operator-tests-ext
 .idea/
 telepresence.log
+/_output/
