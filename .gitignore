@@ -1,4 +1,5 @@
 /cluster-openshift-apiserver-operator
 /cluster-openshift-apiserver-operator-tests-ext
+/.openshift-tests-extension/openshift_payload_cluster-openshift-apiserver-operator.json
 .idea/
 telepresence.log

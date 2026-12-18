@@ -2,10 +2,10 @@ package e2e_encryption
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"testing"
 
+	g "github.com/onsi/ginkgo/v2"
 	"github.com/stretchr/testify/require"
 
 	corev1 "k8s.io/api/core/v1"
@@ -15,13 +15,24 @@ import (
 
 	configv1 "github.com/openshift/api/config/v1"
 	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/operatorclient"
+	operatorencryption "github.com/openshift/cluster-openshift-apiserver-operator/test/library/encryption"
 	library "github.com/openshift/library-go/test/library/encryption"
 )
 
-var provider = flag.String("provider", "aescbc", "encryption provider used by the tests")
+var _ = g.Describe("[sig-openshift-apiserver] cluster-openshift-apiserver-operator", func() {
+	g.It("TestEncryptionTypeIdentity [Serial][Timeout:120m][Suite:encryption]", func(ctx context.Context) {
+		testEncryptionTypeIdentity(ctx, g.GinkgoTB())
+	})
+	g.It("TestEncryptionTypeUnset [Serial][Timeout:120m][Suite:encryption]", func(ctx context.Context) {
+		testEncryptionTypeUnset(ctx, g.GinkgoTB())
+	})
+	g.It("TestEncryptionTurnOnAndOff [Serial][Timeout:120m][Suite:encryption]", func(ctx context.Context) {
+		testEncryptionTurnOnAndOff(ctx, g.GinkgoTB())
+	})
+})
 
-func TestEncryptionTypeIdentity(t *testing.T) {
-	library.TestEncryptionTypeIdentity(t.Context(), t, library.BasicScenario{
+func testEncryptionTypeIdentity(ctx context.Context, t testing.TB) {
+	library.TestEncryptionTypeIdentity(ctx, t, library.BasicScenario{
 		Namespace:                       operatorclient.GlobalMachineSpecifiedConfigNamespace,
 		LabelSelector:                   "encryption.apiserver.operator.openshift.io/component" + "=" + operatorclient.TargetNamespace,
 		EncryptionConfigSecretName:      fmt.Sprintf("encryption-config-%s", operatorclient.TargetNamespace),
@@ -32,8 +43,8 @@ func TestEncryptionTypeIdentity(t *testing.T) {
 	})
 }
 
-func TestEncryptionTypeUnset(t *testing.T) {
-	library.TestEncryptionTypeUnset(t.Context(), t, library.BasicScenario{
+func testEncryptionTypeUnset(ctx context.Context, t testing.TB) {
+	library.TestEncryptionTypeUnset(ctx, t, library.BasicScenario{
 		Namespace:                       operatorclient.GlobalMachineSpecifiedConfigNamespace,
 		LabelSelector:                   "encryption.apiserver.operator.openshift.io/component" + "=" + operatorclient.TargetNamespace,
 		EncryptionConfigSecretName:      fmt.Sprintf("encryption-config-%s", operatorclient.TargetNamespace),
@@ -44,8 +55,10 @@ func TestEncryptionTypeUnset(t *testing.T) {
 	})
 }
 
-func TestEncryptionTurnOnAndOff(t *testing.T) {
-	ctx := context.TODO()
+func testEncryptionTurnOnAndOff(ctx context.Context, t testing.TB) {
+	encType := operatorencryption.EncryptionTypeFromEnv(t)
+	t.Logf("encryption type: %s\n", encType)
+
 	cs := library.GetClients(t)
 
 	ns := fmt.Sprintf("test-encryption-on-off-%s", rand.String(4))
@@ -53,7 +66,7 @@ func TestEncryptionTurnOnAndOff(t *testing.T) {
 	require.NoError(t, err)
 	defer cs.Kube.CoreV1().Namespaces().Delete(ctx, ns, metav1.DeleteOptions{})
 
-	library.TestEncryptionTurnOnAndOff(t.Context(), t, library.OnOffScenario{
+	library.TestEncryptionTurnOnAndOff(ctx, t, library.OnOffScenario{
 		BasicScenario: library.BasicScenario{
 			Namespace:                       operatorclient.GlobalMachineSpecifiedConfigNamespace,
 			LabelSelector:                   "encryption.apiserver.operator.openshift.io/component" + "=" + operatorclient.TargetNamespace,
@@ -70,6 +83,6 @@ func TestEncryptionTurnOnAndOff(t *testing.T) {
 		AssertResourceNotEncryptedFunc: library.AssertWellKnownRouteOfLifeNotEncrypted,
 		ResourceFunc:                   func(t testing.TB, _ string) runtime.Object { return library.WellKnownRouteOfLife(t, ns) },
 		ResourceName:                   "RouteOfLife",
-		EncryptionProvider:             library.EncryptionProvider{APIServerEncryption: configv1.APIServerEncryption{Type: configv1.EncryptionType(*provider)}},
+		EncryptionProvider:             library.EncryptionProvider{APIServerEncryption: configv1.APIServerEncryption{Type: encType}},
 	})
 }
