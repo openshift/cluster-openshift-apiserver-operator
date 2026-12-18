@@ -206,6 +206,19 @@ spec:
       serviceAccountName: openshift-apiserver-sa
       priorityClassName: system-node-critical
       initContainers:
+        - name: prepare-ca-trust-bundle
+          terminationMessagePolicy: FallbackToLogsOnError
+          image: ${IMAGE}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-ec"]
+          args:
+            - cp -a /etc/pki/ca-trust/extracted/pem/. /var/run/ca-trust/pem/
+          securityContext:
+            readOnlyRootFilesystem: true
+            runAsUser: 0
+          volumeMounts:
+            - mountPath: /var/run/ca-trust/pem
+              name: ca-trust-pem
         - name: fix-audit-permissions
           terminationMessagePolicy: FallbackToLogsOnError
           image: ${IMAGE}
@@ -213,6 +226,7 @@ spec:
           command: ['sh', '-c', 'chmod 0700 /var/log/openshift-apiserver && touch /var/log/openshift-apiserver/audit.log && chmod 0600 /var/log/openshift-apiserver/*']
           securityContext:
             privileged: true
+            readOnlyRootFilesystem: true
             runAsUser: 0
           resources:
             requests:
@@ -250,7 +264,7 @@ spec:
         # we need to set this to privileged to be able to write audit to /var/log/openshift-apiserver
         securityContext:
           privileged: true
-          readOnlyRootFilesystem: false
+          readOnlyRootFilesystem: true
           runAsUser: 0
         ports:
         - containerPort: 8443
@@ -277,6 +291,8 @@ spec:
           name: encryption-config
         - mountPath: /var/log/openshift-apiserver
           name: audit-dir
+        - mountPath: /etc/pki/ca-trust/extracted/pem
+          name: ca-trust-pem
         livenessProbe:
           httpGet:
             scheme: HTTPS
@@ -340,14 +356,22 @@ spec:
           requests:
             memory: 50Mi
             cpu: 10m
+        securityContext:
+          readOnlyRootFilesystem: true
         volumeMounts:
           - mountPath: /var/run/configmaps/config
             name: config
           - mountPath: /var/run/secrets/serving-cert
             name: serving-cert
             readOnly: true
+          - mountPath: /tmp
+            name: tmp
       terminationGracePeriodSeconds: 120 # a bit more than the 60 seconds timeout of non-long-running requests + the shutdown delay
       volumes:
+      - name: ca-trust-pem
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}
       - name: node-pullsecrets
         hostPath:
           path: /var/lib/kubelet/
