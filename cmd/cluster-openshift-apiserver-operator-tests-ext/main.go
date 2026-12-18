@@ -74,6 +74,22 @@ func main() {
 		},
 	})
 
+	ext.AddSuite(e.Suite{
+		Name:        "openshift/cluster-openshift-apiserver-operator/encryption",
+		Parallelism: 1,
+		Qualifiers: []string{
+			`name.contains("[Suite:encryption]")`,
+		},
+	})
+
+	ext.AddSuite(e.Suite{
+		Name:        "openshift/cluster-openshift-apiserver-operator/encryption-rotation",
+		Parallelism: 1,
+		Qualifiers: []string{
+			`name.contains("[Suite:encryption-rotation]")`,
+		},
+	})
+
 	specs, err := g.BuildExtensionTestSpecsFromOpenShiftGinkgoSuite()
 	if err != nil {
 		panic(fmt.Sprintf("couldn't build extension test specs from ginkgo: %+v", err.Error()))

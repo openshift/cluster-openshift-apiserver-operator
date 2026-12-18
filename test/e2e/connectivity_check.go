@@ -5,15 +5,23 @@ import (
 	"regexp"
 	"testing"
 
-	operatorcontrolplaneclient "github.com/openshift/client-go/operatorcontrolplane/clientset/versioned"
-	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/operatorclient"
-	test "github.com/openshift/cluster-openshift-apiserver-operator/test/library"
+	g "github.com/onsi/ginkgo/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	operatorcontrolplaneclient "github.com/openshift/client-go/operatorcontrolplane/clientset/versioned"
+	"github.com/openshift/cluster-openshift-apiserver-operator/pkg/operator/operatorclient"
+	test "github.com/openshift/cluster-openshift-apiserver-operator/test/library"
 )
 
-func TestConnectivityChecksCreated(t *testing.T) {
+var _ = g.Describe("[sig-api-machinery] openshift-apiserver operator", func() {
+	g.It("[Operator][Serial] TestConnectivityChecksCreated", func() {
+		testConnectivityChecksCreated(g.GinkgoTB())
+	})
+})
+
+func testConnectivityChecksCreated(t testing.TB) {
 	t.Skip("Connectivity Checks disabled.")
 	kubeConfig, err := test.NewClientConfigForTest()
 	require.NoError(t, err)
@@ -58,15 +66,13 @@ func TestConnectivityChecksCreated(t *testing.T) {
 		},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var count int
-			regex := regexp.MustCompile(tc.pattern)
-			for _, check := range checks.Items {
-				if regex.MatchString(check.Name) {
-					count++
-				}
+		var count int
+		regex := regexp.MustCompile(tc.pattern)
+		for _, check := range checks.Items {
+			if regex.MatchString(check.Name) {
+				count++
 			}
-			assert.Equal(t, tc.count, count)
-		})
+		}
+		assert.Equalf(t, tc.count, count, "unexpected count for %s", tc.name)
 	}
 }
